@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import api from "../api/axios";
-import Sidebar from "../components/Sidebar";
+import Sidebar from "../components/SideBar";
 
 function Dashboard({ user, setUser }) {
   const [dashboard, setDashboard] = useState(null);
@@ -22,13 +22,33 @@ function Dashboard({ user, setUser }) {
     fetchDashboard();
   }, []);
 
+  useEffect(() => {
+  if (!dashboard) return;
+
+  const ratePerSecond =
+    dashboard.monthly_salary / (30 * 24 * 60 * 60);
+
+  const interval = setInterval(() => {
+    setDashboard(prev => ({
+      ...prev,
+      earned: +(prev.earned + ratePerSecond).toFixed(2),
+      available: +(
+        prev.available + ratePerSecond
+      ).toFixed(2),
+    }));
+  }, 1000);
+
+
+  return () => clearInterval(interval);
+}, [dashboard]);
+
   const handleWithdraw = async (e) => {
     e.preventDefault();
     if (!withdrawalAmount || withdrawalAmount <= 0) return alert("Enter a valid amount");
     if (withdrawalAmount > dashboard.available) return alert("Cannot withdraw more than available balance");
 
     try {
-      await api.post("/payroll/request/", { amount: withdrawalAmount });
+      await api.post("/payroll/request/", { amount: parseFloat(withdrawalAmount) });
       alert("Payout request submitted!");
       setWithdrawalAmount("");
       fetchDashboard();

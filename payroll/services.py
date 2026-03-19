@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import datetime, timezone
 from django.db.models import Sum
 from .models import PayoutRequest
 
@@ -7,16 +7,20 @@ def calculate_earned_salary(user):
     if not user.start_date:
         return 0
 
-    today = date.today()
+    now = timezone.now()
+    start = datetime.combine(user.start_date, datetime.min.time())
+    start = timezone.make_aware(start)
 
-    days_worked = (today - user.start_date).days
-    if days_worked < 0:
-        days_worked = 0
+    seconds_worked = (now - start).total_seconds()
 
-    daily_rate = user.monthly_salary / 30
-    earned = daily_rate * min(days_worked, 30)
+    seconds_in_month = 30 * 24 * 60 * 60
 
-    return earned
+    earned = (float(user.monthly_salary) / seconds_in_month) * seconds_worked
+
+    # 🔒 Cap at monthly salary
+    earned = min(earned, float(user.monthly_salary))
+
+    return round(earned, 2)
 
 
 def calculate_total_withdrawn(user):

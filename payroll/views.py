@@ -12,25 +12,37 @@ from django_filters.rest_framework import DjangoFilterBackend # type: ignore
 from rest_framework.filters import OrderingFilter
 import csv
 from django.http import HttpResponse
-from datetime import date
+from datetime import date, datetime, timezone
 from django.db import models  # ✅ add this
-
-
-
-
+from django.utils import timezone
 
 def calculate_earned_salary(user):
-    """
-    Calculate how much salary the user has earned so far this month.
-    """
-    if not user.start_date:
+    if not user.monthly_salary:
         return 0
-    today = date.today()
-    # Days worked in this month
-    days_in_month = (date(today.year, today.month % 12 + 1, 1) - date(today.year, today.month, 1)).days
-    days_worked = today.day
-    daily_salary = float(user.monthly_salary) / days_in_month
-    earned = daily_salary * days_worked
+
+    now = timezone.now()
+
+    # ✅ Start of current month
+    start_of_month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+    # If user joined AFTER month started, use their start_date
+    if user.start_date:
+        user_start = datetime.combine(user.start_date, datetime.min.time())
+        user_start = timezone.make_aware(user_start)
+
+        start_time = max(start_of_month, user_start)
+    else:
+        start_time = start_of_month
+
+    seconds_worked = (now - start_time).total_seconds()
+
+    seconds_in_month = 30 * 24 * 60 * 60
+
+    earned = (float(user.monthly_salary) / seconds_in_month) * seconds_worked
+
+    # 🔒 Cap at monthly salary
+    earned = min(earned, float(user.monthly_salary))
+
     return round(earned, 2)
 
 def calculate_total_withdrawn(user):
@@ -77,22 +89,35 @@ class CreatePayoutRequestView(APIView):
         user = request.user
         amount = request.data.get("amount")
 
+        if not amount:
+            return Response({"error": "Amount is required"}, status=400)
+
+        try:
+            amount = float(amount)
+        except:
+            return Response({"error": "Invalid amount"}, status=400)
+
         earned = calculate_earned_salary(user)
         withdrawn = calculate_total_withdrawn(user)
-        available = earned - withdrawn
+        available = round(earned - withdrawn, 2)
 
-        if float(amount) > float(available):
+        print("Amount:", amount)
+        print("Available:", available)
+
+        if amount > available:
             return Response(
-                {"error": f"Insufficient available balance. You can withdraw up to ${available}"},
+                {"error": f"You can only withdraw ${available}"},
                 status=400
             )
 
-        serializer = PayoutRequestSerializer(data=request.data)
-        if serializer.is_valid():
-            serializer.save(user=user)  # user set automatically
-            return Response(serializer.data)
-        return Response(serializer.errors, status=400)
+        serializer = PayoutRequestSerializer(data={"amount": amount})
 
+        if serializer.is_valid():
+            serializer.save(user=user)
+            return Response(serializer.data)
+
+        print("Serializer Errors:", serializer.errors)
+        return Response(serializer.errors, status=400)
     
 class AdminUpdatePayoutView(APIView):
     permission_classes = [IsAdminUser]
